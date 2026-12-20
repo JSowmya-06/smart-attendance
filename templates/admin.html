@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Admin Attendance Dashboard</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            padding: 30px;
+            color: #0f172a;
+        }
+        .card {
+            max-width: 1160px;
+            margin: auto;
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.06);
+        }
+        .header {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 14px;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .sub-meta {
+            margin-top: 6px;
+            color: #475569;
+            font-size: 14px;
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+        }
+        select, input[type="text"] {
+            padding: 10px 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            font-size: 14px;
+            background: #ffffff;
+            color: #0f172a;
+        }
+        input[type="text"] {
+            width: 180px;
+        }
+        .btn {
+            background: #16a34a;
+            color: white;
+            padding: 10px 14px;
+            text-decoration: none;
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            font-size: 13px;
+            cursor: pointer;
+        }
+        .btn:hover { background: #15803d; }
+        .btn-secondary {
+            background: #2563eb;
+            color: white;
+            padding: 10px 13px;
+            text-decoration: none;
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            font-size: 13px;
+            cursor: pointer;
+        }
+        .btn-clear {
+            background: #e2e8f0;
+            color: #0f172a;
+            padding: 10px 12px;
+            text-decoration: none;
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            font-size: 13px;
+            cursor: pointer;
+        }
+        .tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 20px;
+            border-bottom: 1px solid #e2e8f0;
+            padding-bottom: 12px;
+        }
+        .tab-btn {
+            background: #f1f5f9;
+            color: #334155;
+            border: 1px solid #cbd5e1;
+            padding: 8px 14px;
+            border-radius: 8px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .tab-btn.active {
+            background: #0f172a;
+            color: #ffffff;
+            border-color: #0f172a;
+        }
+        .btn-delete {
+            background: #fee2e2;
+            color: #991b1b;
+            border: 1px solid #fecaca;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .btn-reset {
+            background: #fef3c7;
+            color: #92400e;
+            border: 1px solid #fde68a;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .btn-approve {
+            background: #dcfce7;
+            color: #166534;
+            border: 1px solid #86efac;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .sev-high { color: #b91c1c; font-weight: bold; }
+        .sev-warn { color: #b45309; font-weight: bold; }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 16px;
+        }
+        th, td {
+            padding: 11px;
+            border-bottom: 1px solid #e2e8f0;
+            text-align: left;
+            font-size: 14px;
+        }
+        th {
+            background: #f8fafc;
+            color: #334155;
+        }
+        .empty-row {
+            text-align: center;
+            color: #64748b;
+            padding: 20px;
+        }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="header">
+            <div>
+                <h2>Permanent Attendance Roster (<span id="total-count">0</span> Records)</h2>
+                <div class="sub-meta">
+                    Signed in as <strong>{{ username }}</strong> &middot; Registered Students: <strong id="registered-count">0</strong> &middot; Saved in <code>attendance.db</code>
+                </div>
+            </div>
+            <div class="controls">
+                <input type="text" id="usn-filter" placeholder="Filter USN (e.g. 21CS147)" oninput="onFilterChange()">
+                <button type="button" class="btn-clear" onclick="clearUsnFilter()">Clear</button>
+                <select id="subject-filter" onchange="onFilterChange()">
+                    <option value="ALL">All Subjects</option>
+                    <option value="22CS51">22CS51 - SEPM</option>
+                    <option value="22CS52">22CS52 - CN</option>
+                    <option value="22CS53">22CS53 - AI</option>
+                    <option value="22CS553">22CS553 - NoSQL</option>
+                    <option value="22CS577">22CS577 - Aptitude</option>
+                    <option value="22CS58">22CS58 - ENV</option>
+                </select>
+                <select id="date-filter" onchange="onFilterChange()">
+                    <option value="ALL">All Dates</option>
+                </select>
+                <a id="export-btn" href="/api/export_csv?subject=ALL&amp;date=ALL" class="btn">Download CSV</a>
+                <a href="/projector" class="btn-secondary">Projector</a>
+                <a href="/logout" class="btn-clear">Logout</a>
+            </div>
+        </div>
+
+        <div class="tabs">
+            <button type="button" class="tab-btn active" id="tab-records" onclick="switchTab('records')">Attendance Records</button>
+            <button type="button" class="tab-btn" id="tab-students" onclick="switchTab('students')">Registered Students</button>
+            <button type="button" class="tab-btn" id="tab-requests" onclick="switchTab('requests')">Device Change Queue</button>
+            <button type="button" class="tab-btn" id="tab-security" onclick="switchTab('security')">Security &amp; Burst Log</button>
+            <button type="button" class="tab-btn" id="tab-shortage" onclick="switchTab('shortage')">&lt;75% Shortage</button>
+        </div>
+
+        <div id="panel-records">
+            <table>
+                <thead>
+                    <tr><th>Roll No</th><th>Student Name</th><th>Subject</th><th>Date</th><th>Time</th><th>Action</th></tr>
+                </thead>
+                <tbody id="table-body"></tbody>
+            </table>
+        </div>
+
+        <div id="panel-students" class="hidden">
+            <table>
+                <thead>
+                    <tr><th>Roll No</th><th>Student Name</th><th>Registered At</th><th>Device Lock</th></tr>
+                </thead>
+                <tbody id="students-body"></tbody>
+            </table>
+        </div>
+
+        <div id="panel-requests" class="hidden">
+            <table>
+                <thead>
+                    <tr><th>ID</th><th>Roll No</th><th>Reason</th><th>Status</th><th>Requested At</th><th>Action</th></tr>
+                </thead>
+                <tbody id="requests-body"></tbody>
+            </table>
+        </div>
+
+        <div id="panel-security" class="hidden">
+            <table>
+                <thead>
+                    <tr><th>Time</th><th>Severity</th><th>Event</th><th>Roll No</th><th>Subject</th><th>IP</th><th>Detail</th></tr>
+                </thead>
+                <tbody id="security-body"></tbody>
+            </table>
+        </div>
+
+        <div id="panel-shortage" class="hidden">
+            <table>
+                <thead>
+                    <tr><th>Roll No</th><th>Name</th><th>Subject</th><th>Attended</th><th>Total Classes</th><th>%</th></tr>
+                </thead>
+                <tbody id="shortage-body"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const subjectLabels = {
+            "22CS51": "22CS51 - SEPM",
+            "22CS52": "22CS52 - CN",
+            "22CS53": "22CS53 - AI",
+            "22CS553": "22CS553 - NoSQL",
+            "22CS577": "22CS577 - Aptitude",
+            "22CS58": "22CS58 - ENV"
+        };
+        let activeTab = "records";
+
+        function getSelectedSubject() { return document.getElementById("subject-filter").value || "ALL"; }
+        function getSelectedDate() { return document.getElementById("date-filter").value || "ALL"; }
+        function getSelectedUsn() { return (document.getElementById("usn-filter").value || "").trim().toUpperCase(); }
+
+        function clearUsnFilter() {
+            document.getElementById("usn-filter").value = "";
+            onFilterChange();
+        }
+
+        function updateExportLinks() {
+            const subject = encodeURIComponent(getSelectedSubject());
+            const date = encodeURIComponent(getSelectedDate());
+            const usn = encodeURIComponent(getSelectedUsn());
+            let base = `/api/export_csv?subject=${subject}&date=${date}`;
+            if (usn) base += `&usn=${usn}`;
+            document.getElementById("export-btn").href = base;
+        }
+
+        function switchTab(tab) {
+            activeTab = tab;
+            for (const name of ["records", "students", "requests", "security", "shortage"]) {
+                document.getElementById(`panel-${name}`).classList.toggle("hidden", name !== tab);
+                document.getElementById(`tab-${name}`).classList.toggle("active", name === tab);
+            }
+            refreshActiveTab();
+        }
+
+        function refreshActiveTab() {
+            if (activeTab === "records") loadRecords();
+            else if (activeTab === "students") loadStudents();
+            else if (activeTab === "requests") loadRequests();
+            else if (activeTab === "security") loadSecurityEvents();
+            else if (activeTab === "shortage") loadShortage();
+        }
+
+        function syncDateOptions(dates = []) {
+            const select = document.getElementById("date-filter");
+            const currentVal = select.value || "ALL";
+            const uniqueDates = Array.from(new Set(dates)).filter(Boolean);
+            select.innerHTML = `<option value="ALL">All Dates</option>` +
+                uniqueDates.map(d => `<option value="${d}">${d}</option>`).join("");
+            select.value = Array.from(select.options).some(opt => opt.value === currentVal) ? currentVal : "ALL";
+        }
+
+        function formatSubjectDisplay(record) {
+            const code = record.subject_code || record.subject || "";
+            if (subjectLabels[code]) return subjectLabels[code];
+            return record.subject_name ? `${code} - ${record.subject_name}` : code;
+        }
+
+        function onFilterChange() {
+            updateExportLinks();
+            refreshActiveTab();
+        }
+
+        async function deleteRecord(recordId) {
+            const res = await fetch(`/api/records/${recordId}`, { method: "DELETE" });
+            if (res.ok) loadRecords();
+        }
+
+        async function resetStudentDevice(rollNo) {
+            if (!confirm(`Reset device lock for ${rollNo}?`)) return;
+            const res = await fetch(`/api/students/${encodeURIComponent(rollNo)}`, { method: "DELETE" });
+            const data = await res.json();
+            alert(data.message || "Done.");
+            loadStudents();
+        }
+
+        async function reviewRequest(reqId, action) {
+            const res = await fetch(`/api/device_change_requests/${reqId}/${action}`, { method: "POST" });
+            const data = await res.json();
+            alert(data.message || "Updated.");
+            loadRequests();
+            loadStudents();
+        }
+
+        async function loadRecords() {
+            const subject = getSelectedSubject();
+            const date = getSelectedDate();
+            const usn = getSelectedUsn();
+            const params = new URLSearchParams();
+            if (subject !== "ALL") params.set("subject", subject);
+            if (date !== "ALL") params.set("date", date);
+            if (usn) params.set("usn", usn);
+
+            const res = await fetch(`/api/records?${params.toString()}`);
+            if (res.status === 401 || res.status === 403) { location.href = "/login?next=/admin"; return; }
+            const data = await res.json();
+
+            syncDateOptions(data.dates || []);
+            updateExportLinks();
+            document.getElementById("total-count").innerText = data.count ?? 0;
+            if (typeof data.total_students === "number") {
+                document.getElementById("registered-count").innerText = data.total_students;
+            }
+
+            const tbody = document.getElementById("table-body");
+            if (!data.records || !data.records.length) {
+                tbody.innerHTML = `<tr><td colspan="6" class="empty-row">No attendance records match the current filter.</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = data.records.map(r => `
+                <tr>
+                    <td><strong>${r.roll_no}</strong></td>
+                    <td>${r.name}</td>
+                    <td>${formatSubjectDisplay(r)}</td>
+                    <td>${r.date}</td>
+                    <td>${r.time}</td>
+                    <td><button type="button" class="btn-delete" onclick="deleteRecord(${r.id})">Delete</button></td>
+                </tr>
+            `).join("");
+        }
+
+        async function loadStudents() {
+            const usn = getSelectedUsn();
+            const url = usn ? `/api/students?usn=${encodeURIComponent(usn)}` : "/api/students";
+            const res = await fetch(url);
+            if (!res.ok) return;
+            const data = await res.json();
+            const tbody = document.getElementById("students-body");
+            tbody.innerHTML = data.students.length
+                ? data.students.map(s => `
+                    <tr>
+                        <td><strong>${s.roll_no}</strong></td>
+                        <td>${s.name}</td>
+                        <td>${s.registered_at || "-"}</td>
+                        <td><button type="button" class="btn-reset" onclick="resetStudentDevice('${s.roll_no}')">Reset Device</button></td>
+                    </tr>
+                `).join("")
+                : `<tr><td colspan="4" class="empty-row">No registered students found.</td></tr>`;
+        }
+
+        async function loadRequests() {
+            const res = await fetch("/api/device_change_requests?status=all");
+            if (!res.ok) return;
+            const data = await res.json();
+            const tbody = document.getElementById("requests-body");
+            tbody.innerHTML = data.requests.length
+                ? data.requests.map(r => `
+                    <tr>
+                        <td>${r.id}</td>
+                        <td><strong>${r.roll_no}</strong></td>
+                        <td>${r.reason}</td>
+                        <td>${r.status}</td>
+                        <td>${r.requested_at}</td>
+                        <td>
+                            ${r.status === "pending"
+                                ? `<button type="button" class="btn-approve" onclick="reviewRequest(${r.id}, 'approve')">Approve</button>
+                                   <button type="button" class="btn-delete" onclick="reviewRequest(${r.id}, 'reject')">Reject</button>`
+                                : (r.reviewed_by || "-")}
+                        </td>
+                    </tr>
+                `).join("")
+                : `<tr><td colspan="6" class="empty-row">No device change requests.</td></tr>`;
+        }
+
+        async function loadSecurityEvents() {
+            const res = await fetch("/api/security_events?limit=100");
+            if (!res.ok) return;
+            const data = await res.json();
+            const tbody = document.getElementById("security-body");
+            tbody.innerHTML = data.events.length
+                ? data.events.map(e => `
+                    <tr>
+                        <td>${e.created_at}</td>
+                        <td class="${e.severity === 'high' ? 'sev-high' : 'sev-warn'}">${e.severity.toUpperCase()}</td>
+                        <td>${e.event_type}</td>
+                        <td>${e.roll_no || "-"}</td>
+                        <td>${e.subject_code || "-"}</td>
+                        <td>${e.ip_address || "-"}</td>
+                        <td>${e.detail || "-"}</td>
+                    </tr>
+                `).join("")
+                : `<tr><td colspan="7" class="empty-row">No security events logged.</td></tr>`;
+        }
+
+        async function loadShortage() {
+            const sub = encodeURIComponent(getSelectedSubject());
+            const res = await fetch(`/api/analytics/shortage?threshold=75&subject=${sub}`);
+            if (!res.ok) return;
+            const data = await res.json();
+            const tbody = document.getElementById("shortage-body");
+            tbody.innerHTML = data.students.length
+                ? data.students.map(s => `
+                    <tr>
+                        <td><strong>${s.roll_no}</strong></td>
+                        <td>${s.name || "-"}</td>
+                        <td>${subjectLabels[s.subject_code] || s.subject_code}</td>
+                        <td>${s.attended}</td>
+                        <td>${s.total_classes}</td>
+                        <td class="sev-high">${s.percentage}%</td>
+                    </tr>
+                `).join("")
+                : `<tr><td colspan="6" class="empty-row">No enrolled students below 75% (or enrollments table is empty).</td></tr>`;
+        }
+
+        updateExportLinks();
+        loadRecords();
+        setInterval(() => { if (activeTab === "records") loadRecords(); }, 3000);
+    </script>
+</body>
+</html>

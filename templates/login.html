@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Faculty &amp; Admin Login</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .card {
+            width: 100%;
+            max-width: 400px;
+            background: #1e293b;
+            padding: 28px;
+            border-radius: 14px;
+            border-top: 4px solid #64748b;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+        }
+        .card.mode-admin {
+            border-top: 4px solid #f59e0b;
+        }
+        .card.mode-projector {
+            border-top: 4px solid #38bdf8;
+        }
+        h2 {
+            margin: 0 0 6px;
+            color: #38bdf8;
+        }
+        .card.mode-admin h2 {
+            color: #fbbf24;
+        }
+        p {
+            margin: 0 0 18px;
+            color: #94a3b8;
+            font-size: 14px;
+        }
+        label {
+            display: block;
+            margin-top: 12px;
+            font-size: 14px;
+            color: #cbd5e1;
+        }
+        input {
+            width: 100%;
+            padding: 11px 12px;
+            margin-top: 6px;
+            border-radius: 8px;
+            border: 1px solid #475569;
+            background: #0f172a;
+            color: #f8fafc;
+            font-size: 15px;
+            box-sizing: border-box;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            margin-top: 20px;
+            border: none;
+            border-radius: 8px;
+            background: #0284c7;
+            color: #fff;
+            font-size: 15px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .card.mode-admin button {
+            background: #d97706;
+        }
+        button:hover {
+            background: #0369a1;
+        }
+        .card.mode-admin button:hover {
+            background: #b45309;
+        }
+        .error {
+            background: #7f1d1d;
+            color: #fca5a5;
+            padding: 10px 12px;
+            border-radius: 8px;
+            margin-bottom: 14px;
+            font-size: 14px;
+        }
+        .switch-links {
+            margin-top: 14px;
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            font-size: 13px;
+        }
+        .switch-links a {
+            color: #38bdf8;
+            text-decoration: none;
+        }
+        .switch-links a:hover {
+            text-decoration: underline;
+        }
+        .hint {
+            margin-top: 16px;
+            font-size: 12px;
+            color: #94a3b8;
+            line-height: 1.5;
+        }
+        code {
+            color: #e2e8f0;
+        }
+    </style>
+</head>
+<body>
+    <div class="card mode-{{ portal_mode or 'general' }}">
+        {% if portal_mode == "admin" %}
+        <h2>Admin Control Login</h2>
+        <p>Sign in with <code>admin</code> for all 6 subjects, CSV exports, and device resets.</p>
+        {% elif portal_mode == "projector" %}
+        <h2>Faculty Projector Login</h2>
+        <p>Sign in with <code>faculty_22cs51</code>–<code>faculty_22cs58</code> to lock your QR display.</p>
+        {% else %}
+        <h2>Smart Attendance Login</h2>
+        <p>Sign in to access the projector or admin dashboard.</p>
+        {% endif %}
+
+        {% if error %}
+        <div class="error">{{ error }}</div>
+        {% endif %}
+
+        <form method="POST" action="/login">
+            <input type="hidden" name="next" value="{{ next_url or '' }}">
+
+            <label for="username">Username</label>
+            <input type="text" id="username" name="username" required autofocus placeholder="{% if portal_mode == 'admin' %}admin{% elif portal_mode == 'projector' %}faculty_22cs51{% else %}admin or faculty_22cs51{% endif %}">
+
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" required placeholder="Enter password">
+
+            <button type="submit">Sign In</button>
+        </form>
+
+        <div class="switch-links">
+            <a href="/login?next=/projector">Faculty Projector Login</a>
+            <a href="/login?next=/admin">Admin Control Login</a>
+        </div>
+
+        <div class="hint">
+            Accounts: <code>admin</code>, <code>faculty_22cs51</code>, <code>faculty_22cs52</code>,
+            <code>faculty_22cs53</code>, <code>faculty_22cs553</code>, <code>faculty_22cs577</code>, <code>faculty_22cs58</code>.
+        </div>
+    </div>
+</body>
+</html>

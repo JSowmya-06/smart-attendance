@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student Smart Attendance</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            margin: 0;
+            padding: 20px;
+        }
+        .card {
+            max-width: 460px;
+            margin: auto;
+            background: #1e293b;
+            padding: 24px;
+            border-radius: 14px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+        }
+        h2 { margin: 0 0 8px; color: #38bdf8; }
+        label { display: block; margin-top: 12px; font-size: 13px; color: #cbd5e1; }
+        input, textarea {
+            width: 100%;
+            padding: 10px 12px;
+            margin-top: 6px;
+            border-radius: 8px;
+            border: 1px solid #475569;
+            background: #0f172a;
+            color: #f8fafc;
+            font-size: 14px;
+            box-sizing: border-box;
+        }
+        button {
+            width: 100%;
+            padding: 11px;
+            margin-top: 14px;
+            border: none;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .btn-primary { background: #0284c7; color: #fff; }
+        .btn-secondary { background: #334155; color: #e2e8f0; }
+        #reader { margin-top: 14px; border-radius: 10px; overflow: hidden; }
+        .status {
+            margin-top: 14px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            background: #0f172a;
+            color: #94a3b8;
+            font-size: 13px;
+            word-break: break-word;
+        }
+        .details {
+            margin-top: 18px;
+            border-top: 1px solid #334155;
+            padding-top: 12px;
+        }
+        summary { cursor: pointer; color: #fbbf24; font-size: 13px; font-weight: bold; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h2>Smart Attendance</h2>
+    <div style="font-size:13px; color:#94a3b8;">Biometric + Device-Bound + Geofence-Ready</div>
+
+    <label for="roll-no">Roll No / USN</label>
+    <input type="text" id="roll-no" placeholder="e.g. 21CS147">
+
+    <label for="student-name">Full Name (for first-time registration)</label>
+    <input type="text" id="student-name" placeholder="Your Name">
+
+    <button type="button" class="btn-secondary" onclick="registerDevice()">Register Biometric Device</button>
+
+    <label for="qr-token">Scanned QR Token (or use camera below)</label>
+    <input type="text" id="qr-token" placeholder="22CS51|slot|digest">
+
+    <label for="pin-code">2-Digit Classroom PIN</label>
+    <input type="text" id="pin-code" maxlength="2" placeholder="e.g. 42">
+
+    <button type="button" class="btn-primary" onclick="markAttendance()">Mark Attendance</button>
+    <button type="button" class="btn-secondary" onclick="startScanner()">Scan QR Camera</button>
+    <div id="reader"></div>
+
+    <div id="status-box" class="status">Ready.</div>
+
+    <details class="details">
+        <summary>Lost or Changed Phone? Request Device Change</summary>
+        <label for="change-reason">Reason</label>
+        <textarea id="change-reason" rows="2" placeholder="Phone replaced / repaired"></textarea>
+        <button type="button" class="btn-secondary" onclick="requestDeviceChange()">Submit Change Request</button>
+    </details>
+</div>
+
+<script>
+    function getDeviceId() {
+        let id = localStorage.getItem("sa_device_id");
+        if (!id) {
+            id = (crypto.randomUUID ? crypto.randomUUID() : "dev-" + Math.random().toString(36).slice(2));
+            localStorage.setItem("sa_device_id", id);
+        }
+        return id;
+    }
+
+    function getCredentialId() {
+        let cred = localStorage.getItem("sa_credential_id");
+        if (!cred) {
+            cred = "cred-" + getDeviceId();
+            localStorage.setItem("sa_credential_id", cred);
+        }
+        return cred;
+    }
+
+    function setStatus(msg) {
+        document.getElementById("status-box").innerText = msg;
+    }
+
+    function getLocation() {
+        return new Promise((resolve) => {
+            if (!navigator.geolocation) {
+                resolve({});
+                return;
+            }
+            navigator.geolocation.getCurrentPosition(
+                (pos) => resolve({
+                    latitude: pos.coords.latitude,
+                    longitude: pos.coords.longitude,
+                    accuracy: pos.coords.accuracy
+                }),
+                () => resolve({}),
+                { enableHighAccuracy: true, timeout: 7000, maximumAge: 0 }
+            );
+        });
+    }
+
+    async function registerDevice() {
+        const roll_no = document.getElementById("roll-no").value.trim().toUpperCase();
+        const name = document.getElementById("student-name").value.trim();
+        const res = await fetch("/api/register_device", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                roll_no,
+                name,
+                credential_id: getCredentialId(),
+                device_id: getDeviceId()
+            })
+        });
+        const data = await res.json();
+        setStatus(data.message || "Done.");
+    }
+
+    async function markAttendance() {
+        const roll_no = document.getElementById("roll-no").value.trim().toUpperCase();
+        const token = document.getElementById("qr-token").value.trim();
+        const pin = document.getElementById("pin-code").value.trim();
+        setStatus("Checking location & verifying...");
+        const geo = await getLocation();
+
+        const res = await fetch("/api/mark_attendance", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                roll_no,
+                credential_id: getCredentialId(),
+                token,
+                pin,
+                ...geo
+            })
+        });
+        const data = await res.json();
+        setStatus(data.message || "Done.");
+    }
+
+    async function requestDeviceChange() {
+        const roll_no = document.getElementById("roll-no").value.trim().toUpperCase();
+        const reason = document.getElementById("change-reason").value.trim();
+        const res = await fetch("/api/device_change_request", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                roll_no,
+                reason,
+                new_device_id: getDeviceId()
+            })
+        });
+        const data = await res.json();
+        setStatus(data.message || "Request sent.");
+    }
+
+    function startScanner() {
+        const scanner = new Html5QrcodeScanner("reader", { fps: 10, qrbox: 220 }, false);
+        scanner.render((decodedText) => {
+            document.getElementById("qr-token").value = decodedText;
+            setStatus("QR captured. Enter 2-digit PIN and submit.");
+            scanner.clear().catch(() => {});
+        });
+    }
+</script>
+</body>
+</html>
