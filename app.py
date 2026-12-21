@@ -530,6 +530,69 @@ def api_me():
 def get_subjects():
     return jsonify({"subjects": SUBJECTS})
 
+@app.route("/register_device", methods=["POST"])
+def register_device():
+    data = request.get_json(silent=True) or {}
+    roll_no = (data.get("roll_no") or data.get("usn") or "").strip().upper()
+    name = (data.get("name") or data.get("full_name") or "").strip()
+    credential_id = (data.get("credential_id") or data.get("device_id") or "").strip()
+    device_id = (data.get("device_id") or credential_id or "").strip()
+
+    if not is_valid_usn(roll_no):
+        return jsonify({"status": "error", "message": "Invalid USN. Use format 3BRxxCSxxx."}), 400
+
+    if not name:
+        return jsonify({"status": "error", "message": "Full name is required."}), 400
+
+    if not credential_id:
+        return jsonify({"status": "error", "message": "Device credential is required."}), 400
+
+    now_str = now_ist_str()
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "SELECT roll_no, credential_id, is_active FROM students WHERE roll_no = ?",
+        (roll_no,),
+    )
+    existing = cursor.fetchone()
+
+    if existing:
+        if existing["is_active"] == 0:
+            conn.close()
+            return jsonify({"status": "error", "message": "Student record is inactive/deactivated."}), 403
+        if existing["credential_id"] and existing["credential_id"] != credential_id:
+            conn.close()
+            return jsonify({"status": "error", "message": "USN is already bound to another device."}), 409
+        cursor.execute(
+            """
+            UPDATE students
+            SET name = ?, credential_id = ?, device_id = ?, registered_at = COALESCE(registered_at, ?)
+            WHERE roll_no = ?
+            """,
+            (name, credential_id, device_id or None, now_str, roll_no),
+        )
+    else:
+        cursor.execute(
+            """
+            INSERT INTO students (roll_no, name, credential_id, device_id, registered_at, is_active)
+            VALUES (?, ?, ?, ?, ?, 1)
+            """,
+            (roll_no, name, credential_id, device_id or None, now_str),
+        )
+
+    conn.commit()
+    conn.close()
+    snapshot_db_if_needed()
+
+    return jsonify({
+        "status": "success",
+        "message": "Device registered.",
+        "roll_no": roll_no,
+        "device_bound": True,
+    }), 200
+
+
 
 @app.route("/api/device_change_request", methods=["POST"])
 def create_device_change_request():
