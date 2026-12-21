@@ -70,7 +70,7 @@
     <div style="font-size:13px; color:#94a3b8;">Biometric + Device-Bound + Geofence-Ready</div>
 
     <label for="roll-no">Roll No / USN</label>
-    <input type="text" id="roll-no" placeholder="e.g. 21CS147">
+    <input type="text" id="roll-no" placeholder="e.g. 3BR24CS001">
 
     <label for="student-name">Full Name (for first-time registration)</label>
     <input type="text" id="student-name" placeholder="Your Name">
@@ -107,13 +107,49 @@
         return id;
     }
 
-    function getCredentialId() {
-        let cred = localStorage.getItem("sa_credential_id");
-        if (!cred) {
-            cred = "cred-" + getDeviceId();
-            localStorage.setItem("sa_credential_id", cred);
+    function getCredentialId(roll_no) {
+        const cleanRoll = (roll_no || "").trim().toUpperCase();
+        if (cleanRoll) {
+            const perStudent = localStorage.getItem("sa_cred_" + cleanRoll);
+            if (perStudent) return perStudent;
         }
-        return cred;
+        return localStorage.getItem("sa_credential_id") || "";
+    }
+
+    function bytesToBase64Url(buf) {
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+
+    async function createBiometricCredential(roll_no) {
+        if (!window.PublicKeyCredential || !navigator.credentials) {
+            throw new Error("Biometrics/passkeys are not supported on this browser.");
+        }
+        const challenge = crypto.getRandomValues(new Uint8Array(32));
+        const userId = new TextEncoder().encode(roll_no);
+        const cred = await navigator.credentials.create({
+            publicKey: {
+                challenge,
+                rp: { name: "Smart Attendance" },
+                user: { id: userId, name: roll_no, displayName: roll_no },
+                pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+                authenticatorSelection: {
+                    authenticatorAttachment: "platform",
+                    userVerification: "required",
+                    residentKey: "preferred"
+                },
+                timeout: 60000
+            }
+        });
+        if (!cred || !cred.rawId) {
+            throw new Error("Biometric credential was not created.");
+        }
+        const credId = bytesToBase64Url(cred.rawId);
+        localStorage.setItem("sa_cred_" + roll_no, credId);
+        localStorage.setItem("sa_credential_id", credId);
+        return credId;
     }
 
     function setStatus(msg) {
@@ -139,47 +175,52 @@
     }
 
     async function registerDevice() {
-    const roll_no = document.getElementById("roll-no").value.trim().toUpperCase();
-    const name = document.getElementById("student-name").value.trim();
-    const credential_id = (typeof getCredentialId === "function" ? getCredentialId() : "").trim();
-    const device_id = (typeof getDeviceId === "function" ? getDeviceId() : credential_id).trim();
+        const roll_no = document.getElementById("roll-no").value.trim().toUpperCase();
+        const name = document.getElementById("student-name").value.trim();
+        const device_id = getDeviceId();
 
-    if (!credential_id) {
-        setStatus("Device credential missing. Reload over HTTPS and try again.");
-        return;
+        if (!roll_no || !name) {
+            setStatus("Enter both USN and Full Name.");
+            return;
+        }
+
+        setStatus("Complete biometric verification on your device...");
+        let credential_id = "";
+        try {
+            credential_id = await createBiometricCredential(roll_no);
+        } catch (err) {
+            setStatus(err.message || "Biometric verification cancelled or failed.");
+            return;
+        }
+
+        const res = await fetch("/register_device", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ roll_no, name, credential_id, device_id })
+        });
+
+        const rawText = await res.text();
+        let data = {};
+        try { data = JSON.parse(rawText); } catch (_) { data = {}; }
+
+        if (!res.ok) {
+            setStatus(data.message || `Registration failed (HTTP ${res.status}).`);
+            return;
+        }
+        setStatus(data.message || "Biometric device registered.");
     }
-
-    const res = await fetch("/register_device", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            roll_no,
-            name,
-            credential_id,
-            device_id
-        })
-    });
-
-    const rawText = await res.text();
-    let data = {};
-    try {
-        data = JSON.parse(rawText);
-    } catch (_) {
-        data = {};
-    }
-
-    if (!res.ok) {
-        setStatus(data.message || `Registration failed (HTTP ${res.status}).`);
-        return;
-    }
-
-    setStatus(data.message || "Device registered.");
-}
 
     async function markAttendance() {
         const roll_no = document.getElementById("roll-no").value.trim().toUpperCase();
         const token = document.getElementById("qr-token").value.trim();
         const pin = document.getElementById("pin-code").value.trim();
+        const credential_id = getCredentialId(roll_no);
+
+        if (!credential_id) {
+            setStatus("Register your biometric device first.");
+            return;
+        }
+
         setStatus("Checking location & verifying...");
         const geo = await getLocation();
 
@@ -188,14 +229,16 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
                 roll_no,
-                credential_id: getCredentialId(),
+                credential_id,
                 token,
                 pin,
                 ...geo
             })
         });
-        const data = await res.json();
-        setStatus(data.message || "Done.");
+        const rawText = await res.text();
+        let data = {};
+        try { data = JSON.parse(rawText); } catch (_) { data = {}; }
+        setStatus(data.message || `Check-in failed (HTTP ${res.status}).`);
     }
 
     async function requestDeviceChange() {
@@ -210,8 +253,10 @@
                 new_device_id: getDeviceId()
             })
         });
-        const data = await res.json();
-        setStatus(data.message || "Request sent.");
+        const rawText = await res.text();
+        let data = {};
+        try { data = JSON.parse(rawText); } catch (_) { data = {}; }
+        setStatus(data.message || `Request failed (HTTP ${res.status}).`);
     }
 
     function startScanner() {
