@@ -133,6 +133,47 @@
             font-weight: bold;
             cursor: pointer;
         }
+                .btn-deactivate {
+            background: #fee2e2;
+            color: #991b1b;
+            border: 1px solid #fecaca;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-left: 6px;
+        }
+        .btn-reactivate {
+            background: #e0f2fe;
+            color: #075985;
+            border: 1px solid #bae6fd;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-left: 6px;
+        }
+        .badge-active {
+            display: inline-block;
+            background: #dcfce7;
+            color: #166534;
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+        .badge-inactive {
+            display: inline-block;
+            background: #e2e8f0;
+            color: #475569;
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+
         .sev-high { color: #b91c1c; font-weight: bold; }
         .sev-warn { color: #b45309; font-weight: bold; }
         table {
@@ -208,11 +249,13 @@
         <div id="panel-students" class="hidden">
             <table>
                 <thead>
-                    <tr><th>Roll No</th><th>Student Name</th><th>Registered At</th><th>Device Lock</th></tr>
+                    <tr><th>Roll No</th><th>Student Name</th><th>Registered At</th><th>Status</th><th>Actions</th></tr>
                 </thead>
                 <tbody id="students-body"></tbody>
             </table>
         </div>
+
+
 
         <div id="panel-requests" class="hidden">
             <table>
@@ -321,6 +364,22 @@
             loadStudents();
         }
 
+        async function deactivateStudent(rollNo) {
+            if (!confirm(`Deactivate ${rollNo}? Their device lock will be cleared and enrollments removed, while past attendance logs are preserved.`)) return;
+            const res = await fetch(`/api/students/${encodeURIComponent(rollNo)}/deactivate`, { method: "POST" });
+            const data = await res.json();
+            alert(data.message || "Deactivated.");
+            loadStudents();
+        }
+
+        async function reactivateStudent(rollNo) {
+            if (!confirm(`Reactivate ${rollNo}?`)) return;
+            const res = await fetch(`/api/students/${encodeURIComponent(rollNo)}/reactivate`, { method: "POST" });
+            const data = await res.json();
+            alert(data.message || "Reactivated.");
+            loadStudents();
+        }
+
         async function reviewRequest(reqId, action) {
             const res = await fetch(`/api/device_change_requests/${reqId}/${action}`, { method: "POST" });
             const data = await res.json();
@@ -374,15 +433,28 @@
             const data = await res.json();
             const tbody = document.getElementById("students-body");
             tbody.innerHTML = data.students.length
-                ? data.students.map(s => `
-                    <tr>
-                        <td><strong>${s.roll_no}</strong></td>
-                        <td>${s.name}</td>
-                        <td>${s.registered_at || "-"}</td>
-                        <td><button type="button" class="btn-reset" onclick="resetStudentDevice('${s.roll_no}')">Reset Device</button></td>
-                    </tr>
-                `).join("")
-                : `<tr><td colspan="4" class="empty-row">No registered students found.</td></tr>`;
+                ? data.students.map(s => {
+                    const isActive = (s.is_active ?? 1) === 1;
+                    const statusHtml = isActive
+                        ? `<span class="badge-active">Active</span>`
+                        : `<span class="badge-inactive" title="${s.deactivated_at || ""}">Inactive</span>`;
+                    const toggleBtn = isActive
+                        ? `<button type="button" class="btn-deactivate" onclick="deactivateStudent('${s.roll_no}')">Deactivate</button>`
+                        : `<button type="button" class="btn-reactivate" onclick="reactivateStudent('${s.roll_no}')">Reactivate</button>`;
+                    return `
+                        <tr>
+                            <td><strong>${s.roll_no}</strong></td>
+                            <td>${s.name}</td>
+                            <td>${s.registered_at || "-"}</td>
+                            <td>${statusHtml}</td>
+                            <td>
+                                <button type="button" class="btn-reset" onclick="resetStudentDevice('${s.roll_no}')">Reset Device</button>
+                                ${toggleBtn}
+                            </td>
+                        </tr>
+                    `;
+                }).join("")
+                : `<tr><td colspan="5" class="empty-row">No registered students found.</td></tr>`;
         }
 
         async function loadRequests() {

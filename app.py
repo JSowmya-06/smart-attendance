@@ -4,9 +4,17 @@ import hmac
 import io
 import math
 import os
+import re
 import sqlite3
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def now_ist_str():
+    return datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+
 from functools import wraps
 
 from flask import Flask, Response, jsonify, redirect, render_template, request, session, url_for
@@ -61,7 +69,11 @@ def normalize_subject(raw_subject):
 
 def escape_like(value):
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+USN_PATTERN = re.compile(r"^3BR\d{2}CS\d{3}$")
 
+
+def is_valid_usn(usn):
+    return bool(USN_PATTERN.match((usn or "").strip().upper()))
 
 def get_db_connection():
     conn = sqlite3.connect(DB_NAME)
@@ -91,7 +103,7 @@ def haversine_meters(lat1, lon1, lat2, lon2):
 def log_security_event(event_type, roll_no=None, subject_code=None, detail="", severity="warn"):
     ip = get_client_ip()
     now_ts = int(time.time())
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = now_ist_str()
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
@@ -102,7 +114,7 @@ def log_security_event(event_type, roll_no=None, subject_code=None, detail="", s
         (event_type, severity, roll_no, subject_code, ip, detail, now_str),
     )
 
-    cutoff_str = datetime.fromtimestamp(now_ts - BURST_WINDOW_SECONDS).strftime("%Y-%m-%d %H:%M:%S")
+    cutoff_str = datetime.fromtimestamp(now_ts - BURST_WINDOW_SECONDS, tz=IST).strftime("%Y-%m-%d %H:%M:%S")
     cursor.execute(
         "SELECT COUNT(*) AS cnt FROM security_events WHERE ip_address = ? AND created_at >= ?",
         (ip, cutoff_str),
@@ -134,7 +146,7 @@ def snapshot_db_if_needed():
     if not os.path.exists(DB_NAME):
         return
     os.makedirs(BACKUP_DIR, exist_ok=True)
-    today_tag = datetime.now().strftime("%Y-%m-%d")
+    today_tag = datetime.now(IST).strftime("%Y-%m-%d")
     dest = os.path.join(BACKUP_DIR, f"attendance_{today_tag}.db")
     if os.path.exists(dest):
         return
@@ -152,9 +164,9 @@ def seed_default_users(cursor):
     if cursor.fetchone()["cnt"] > 0:
         return
 
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = now_ist_str()
     admin_user = os.environ.get("ADMIN_USERNAME", "admin").strip().lower()
-    admin_pass = os.environ.get("ADMIN_PASSWORD", "Admin@22CS5")
+    admin_pass = os.environ.get("ADMIN_PASSWORD", "admin@2CS")
 
     users_to_seed = [
         (admin_user, generate_password_hash(admin_pass), "admin", None, now_str),
@@ -163,7 +175,7 @@ def seed_default_users(cursor):
     for subj in SUBJECTS:
         code = subj["code"]
         env_key = f"FACULTY_{code}_PASSWORD"
-        faculty_pass = os.environ.get(env_key, f"{code}@Faculty2026")
+        faculty_pass = os.environ.get(env_key, f"@{code.lower()}")
         username = f"faculty_{code.lower()}"
         users_to_seed.append(
             (username, generate_password_hash(faculty_pass), "faculty", code, now_str)
@@ -202,7 +214,10 @@ def init_db():
             name TEXT NOT NULL,
             credential_id TEXT NOT NULL,
             device_id TEXT,
-            registered_at TEXT
+            registered_at TEXT,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            deactivated_at TEXT,
+            deactivated_by TEXT
         )
     """)
 
@@ -212,6 +227,12 @@ def init_db():
         cursor.execute("ALTER TABLE students ADD COLUMN device_id TEXT")
     if "registered_at" not in student_cols:
         cursor.execute("ALTER TABLE students ADD COLUMN registered_at TEXT")
+    if "is_active" not in student_cols:
+        cursor.execute("ALTER TABLE students ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1")
+    if "deactivated_at" not in student_cols:
+        cursor.execute("ALTER TABLE students ADD COLUMN deactivated_at TEXT")
+    if "deactivated_by" not in student_cols:
+        cursor.execute("ALTER TABLE students ADD COLUMN deactivated_by TEXT")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS attendance (
@@ -296,7 +317,6 @@ def init_db():
     conn.commit()
     conn.close()
     snapshot_db_if_needed()
-
 
 def login_required(roles=None):
     def decorator(fn):
@@ -511,56 +531,6 @@ def get_subjects():
     return jsonify({"subjects": SUBJECTS})
 
 
-@app.route("/api/register_device", methods=["POST"])
-def register_device():
-    data = request.json or {}
-    roll_no = (data.get("roll_no") or "").strip().upper()
-    name = (data.get("name") or "").strip()
-    credential_id = (data.get("credential_id") or "").strip()
-    device_id = (data.get("device_id") or "").strip()
-
-    if not roll_no or not name or not credential_id or not device_id:
-        return jsonify({
-            "status": "error",
-            "message": "Roll No, Name, credential_id, and device_id are all required.",
-        }), 400
-
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    cursor.execute("SELECT credential_id FROM students WHERE roll_no = ?", (roll_no,))
-    if cursor.fetchone():
-        conn.close()
-        log_security_event("duplicate_roll_register", roll_no=roll_no, detail="Roll already locked")
-        return jsonify({
-            "status": "error",
-            "message": f"Roll No {roll_no} is already locked to another device!",
-        }), 403
-
-    cursor.execute("SELECT roll_no FROM students WHERE device_id = ?", (device_id,))
-    existing_device = cursor.fetchone()
-    if existing_device:
-        conn.close()
-        log_security_event(
-            "duplicate_device_register",
-            roll_no=roll_no,
-            detail=f"Device already bound to {existing_device['roll_no']}",
-        )
-        return jsonify({
-            "status": "error",
-            "message": f"This phone is already registered to Roll No {existing_device['roll_no']}!",
-        }), 403
-
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    cursor.execute(
-        "INSERT INTO students (roll_no, name, credential_id, device_id, registered_at) VALUES (?, ?, ?, ?, ?)",
-        (roll_no, name, credential_id, device_id, now_str),
-    )
-    conn.commit()
-    conn.close()
-    return jsonify({"status": "success", "message": "Biometric device registered!"})
-
-
 @app.route("/api/device_change_request", methods=["POST"])
 def create_device_change_request():
     data = request.json or {}
@@ -570,15 +540,29 @@ def create_device_change_request():
 
     if not roll_no or not reason:
         return jsonify({"status": "error", "message": "Roll No and reason are required."}), 400
+    if not is_valid_usn(roll_no):
+        return jsonify({
+        "status": "error",
+        "message": "Invalid USN format. Use format like 3BR24CS001.",
+    }), 400
+
 
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT roll_no FROM students WHERE roll_no = ?", (roll_no,))
-    if not cursor.fetchone():
+    cursor.execute("SELECT is_active FROM students WHERE roll_no = ?", (roll_no,))
+    student_row = cursor.fetchone()
+    if not student_row:
         conn.close()
         return jsonify({"status": "error", "message": "Student is not registered."}), 404
+    if student_row["is_active"] == 0:
+        conn.close()
+        log_security_event("inactive_student_device_req", roll_no=roll_no, detail="Deactivated roll")
+        return jsonify({
+            "status": "error",
+            "message": "Inactive students cannot request device changes.",
+        }), 403
 
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = now_ist_str()
     cursor.execute(
         """
         INSERT INTO device_change_requests (roll_no, reason, new_device_id, status, requested_at)
@@ -606,6 +590,12 @@ def mark_attendance():
 
     if not all([roll_no, credential_id, scanned_token, entered_pin]):
         return jsonify({"status": "error", "message": "Incomplete scan data."}), 400
+    if not is_valid_usn(roll_no):
+       return jsonify({
+        "status": "error",
+        "message": "Invalid USN format. Use format like 3BR24CS001.",
+    }), 400
+
 
     try:
         raw_code, token_slot_str, _ = scanned_token.split("|")
@@ -615,7 +605,7 @@ def mark_attendance():
         log_security_event("invalid_qr_format", roll_no=roll_no, detail=scanned_token[:40])
         return jsonify({"status": "error", "message": "Invalid QR format."}), 400
 
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = datetime.now(IST).strftime("%Y-%m-%d")
     if is_session_frozen(subject_code, today):
         return jsonify({
             "status": "error",
@@ -661,12 +651,28 @@ def mark_attendance():
 
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT name, credential_id FROM students WHERE roll_no = ?", (roll_no,))
+    cursor.execute(
+        "SELECT name, credential_id, is_active FROM students WHERE roll_no = ?",
+        (roll_no,),
+    )
     student = cursor.fetchone()
 
     if not student:
         conn.close()
         return jsonify({"status": "error", "message": "Student not registered."}), 404
+
+    if student["is_active"] == 0:
+        conn.close()
+        log_security_event(
+            "inactive_student_checkin",
+            roll_no=roll_no,
+            subject_code=subject_code,
+            detail="Blocked check-in for deactivated student",
+        )
+        return jsonify({
+            "status": "error",
+            "message": "Student record is inactive/deactivated.",
+        }), 403
 
     student_name = student["name"]
     if student["credential_id"] != credential_id:
@@ -699,7 +705,7 @@ def mark_attendance():
         log_security_event("pin_mismatch", roll_no=roll_no, subject_code=subject_code)
         return jsonify({"status": "error", "message": "Wrong 2-Digit Classroom Code!"}), 400
 
-    now_time = datetime.now().strftime("%H:%M:%S")
+    now_time = datetime.now(IST).strftime("%H:%M:%S")
     try:
         cursor.execute(
             """
@@ -740,7 +746,7 @@ def get_current_qr():
     current_slot = int(time.time() // SLOT_SECONDS)
     token, pin = generate_slot_data(current_slot, subject_code)
     seconds_left = SLOT_SECONDS - (int(time.time()) % SLOT_SECONDS)
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = datetime.now(IST).strftime("%Y-%m-%d")
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -781,7 +787,7 @@ def projector_freeze():
     )
     date_str = (
         ((request.json or {}).get("date") if request.method == "POST" else request.args.get("date"))
-        or datetime.now().strftime("%Y-%m-%d")
+        or datetime.now(IST).strftime("%Y-%m-%d")
     ).strip()
 
     if request.method == "GET":
@@ -792,7 +798,7 @@ def projector_freeze():
         })
 
     frozen_flag = 1 if bool((request.json or {}).get("frozen", True)) else 0
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = now_ist_str()
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
@@ -826,7 +832,7 @@ def get_faculty_roster():
         if session.get("role") == "faculty"
         else normalize_subject(requested_subject)
     )
-    date_filter = (request.args.get("date") or datetime.now().strftime("%Y-%m-%d")).strip()
+    date_filter = (request.args.get("date") or datetime.now(IST).strftime("%Y-%m-%d")).strip()
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -1225,7 +1231,7 @@ def list_device_change_requests():
 @app.route("/api/device_change_requests/<int:req_id>/approve", methods=["POST"])
 @login_required(roles={"admin"})
 def approve_device_change_request(req_id):
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = now_ist_str()
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM device_change_requests WHERE id = ?", (req_id,))
@@ -1235,6 +1241,15 @@ def approve_device_change_request(req_id):
         return jsonify({"status": "error", "message": "Request not found."}), 404
 
     roll_no = req_row["roll_no"]
+    cursor.execute("SELECT is_active FROM students WHERE roll_no = ?", (roll_no,))
+    student_row = cursor.fetchone()
+    if student_row and student_row["is_active"] == 0:
+        conn.close()
+        return jsonify({
+            "status": "error",
+            "message": f"Cannot approve device change for inactive student {roll_no}.",
+        }), 403
+
     cursor.execute("DELETE FROM students WHERE roll_no = ?", (roll_no,))
     cursor.execute(
         """
@@ -1250,12 +1265,85 @@ def approve_device_change_request(req_id):
         "status": "success",
         "message": f"Approved and reset device lock for {roll_no}.",
     })
+@app.route("/api/students/<roll_no>/deactivate", methods=["POST"])
+@login_required(roles={"admin"})
+def deactivate_student(roll_no):
+    clean_roll = (roll_no or "").strip().upper()
+    if not clean_roll:
+        return jsonify({"status": "error", "message": "Invalid Roll No."}), 400
+
+    now_str = now_ist_str()
+    actor = session.get("username", "admin")
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT roll_no FROM students WHERE roll_no = ?", (clean_roll,))
+    if not cursor.fetchone():
+        conn.close()
+        return jsonify({"status": "error", "message": "Student not found."}), 404
+
+    cursor.execute(
+        """
+        UPDATE students
+        SET is_active = 0,
+            device_id = NULL,
+            deactivated_at = ?,
+            deactivated_by = ?
+        WHERE roll_no = ?
+        """,
+        (now_str, actor, clean_roll),
+    )
+    cursor.execute("DELETE FROM enrollments WHERE roll_no = ?", (clean_roll,))
+    conn.commit()
+    conn.close()
+
+    log_security_event(
+        "student_deactivated",
+        roll_no=clean_roll,
+        severity="info",
+        detail=f"Deactivated by {actor}; attendance history preserved",
+    )
+    snapshot_db_if_needed()
+    return jsonify({
+        "status": "success",
+        "message": f"Student {clean_roll} deactivated. Past attendance logs were preserved.",
+    })
+
+
+@app.route("/api/students/<roll_no>/reactivate", methods=["POST"])
+@login_required(roles={"admin"})
+def reactivate_student(roll_no):
+    clean_roll = (roll_no or "").strip().upper()
+    if not clean_roll:
+        return jsonify({"status": "error", "message": "Invalid Roll No."}), 400
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        UPDATE students
+        SET is_active = 1,
+            deactivated_at = NULL,
+            deactivated_by = NULL
+        WHERE roll_no = ?
+        """,
+        (clean_roll,),
+    )
+    updated = cursor.rowcount
+    conn.commit()
+    conn.close()
+
+    if updated == 0:
+        return jsonify({"status": "error", "message": "Student not found."}), 404
+
+    return jsonify({"status": "success", "message": f"Student {clean_roll} reactivated."})
+
 
 
 @app.route("/api/device_change_requests/<int:req_id>/reject", methods=["POST"])
 @login_required(roles={"admin"})
 def reject_device_change_request(req_id):
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = now_ist_str()
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
@@ -1279,7 +1367,11 @@ def reject_device_change_request(req_id):
 def get_students():
     usn_filter = (request.args.get("usn") or "").strip().upper()
 
-    query = "SELECT roll_no, name, registered_at FROM students WHERE 1=1"
+    query = """
+        SELECT roll_no, name, registered_at, is_active, deactivated_at, deactivated_by
+        FROM students
+        WHERE 1=1
+    """
     params = []
 
     if usn_filter:
@@ -1299,10 +1391,14 @@ def get_students():
             "roll_no": r["roll_no"],
             "name": r["name"],
             "registered_at": r["registered_at"] or "",
+            "is_active": int(r["is_active"] if r["is_active"] is not None else 1),
+            "deactivated_at": r["deactivated_at"] or "",
+            "deactivated_by": r["deactivated_by"] or "",
         }
         for r in rows
     ]
     return jsonify({"count": len(students), "students": students})
+
 
 
 @app.route("/api/students/<roll_no>", methods=["DELETE"])
