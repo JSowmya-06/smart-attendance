@@ -133,7 +133,7 @@
             font-weight: bold;
             cursor: pointer;
         }
-                .btn-deactivate {
+        .btn-deactivate {
             background: #fee2e2;
             color: #991b1b;
             border: 1px solid #fecaca;
@@ -173,7 +173,6 @@
             font-size: 12px;
             font-weight: bold;
         }
-
         .sev-high { color: #b91c1c; font-weight: bold; }
         .sev-warn { color: #b45309; font-weight: bold; }
         table {
@@ -196,6 +195,12 @@
             color: #64748b;
             padding: 20px;
         }
+        .error-row {
+            text-align: center;
+            color: #991b1b;
+            padding: 20px;
+            font-weight: bold;
+        }
         .hidden { display: none; }
     </style>
 </head>
@@ -205,11 +210,11 @@
             <div>
                 <h2>Permanent Attendance Roster (<span id="total-count">0</span> Records)</h2>
                 <div class="sub-meta">
-                    Signed in as <strong>{{ username }}</strong> &middot; Registered Students: <strong id="registered-count">0</strong> &middot; Saved in <code>attendance.db</code>
+                    Signed in as <strong>{{ username }}</strong> &middot; Registered Students: <strong id="registered-count">0</strong> &middot; Pending Requests: <strong id="pending-requests-count">0</strong> &middot; Saved in <code>attendance.db</code>
                 </div>
             </div>
             <div class="controls">
-                <input type="text" id="usn-filter" placeholder="Filter USN (e.g. 21CS147)" oninput="onFilterChange()">
+                <input type="text" id="usn-filter" placeholder="Filter USN (e.g. 3BR24CS001)" oninput="onFilterChange()">
                 <button type="button" class="btn-clear" onclick="clearUsnFilter()">Clear</button>
                 <select id="subject-filter" onchange="onFilterChange()">
                     <option value="ALL">All Subjects</option>
@@ -255,8 +260,6 @@
             </table>
         </div>
 
-
-
         <div id="panel-requests" class="hidden">
             <table>
                 <thead>
@@ -295,6 +298,27 @@
             "22CS58": "22CS58 - ENV"
         };
         let activeTab = "records";
+
+        function escapeHtml(val) {
+            return String(val ?? "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        async function safeFetchJson(url, options = {}) {
+            const res = await fetch(url, options);
+            if (res.status === 401 || res.status === 403) {
+                location.href = "/login?next=/admin";
+                return { ok: false, status: res.status, data: {} };
+            }
+            const raw = await res.text();
+            let data = {};
+            try { data = JSON.parse(raw); } catch (_) { data = {}; }
+            return { ok: res.ok, status: res.status, data };
+        }
 
         function getSelectedSubject() { return document.getElementById("subject-filter").value || "ALL"; }
         function getSelectedDate() { return document.getElementById("date-filter").value || "ALL"; }
@@ -336,7 +360,7 @@
             const currentVal = select.value || "ALL";
             const uniqueDates = Array.from(new Set(dates)).filter(Boolean);
             select.innerHTML = `<option value="ALL">All Dates</option>` +
-                uniqueDates.map(d => `<option value="${d}">${d}</option>`).join("");
+                uniqueDates.map(d => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join("");
             select.value = Array.from(select.options).some(opt => opt.value === currentVal) ? currentVal : "ALL";
         }
 
@@ -352,38 +376,35 @@
         }
 
         async function deleteRecord(recordId) {
-            const res = await fetch(`/api/records/${recordId}`, { method: "DELETE" });
-            if (res.ok) loadRecords();
+            const { ok, status, data } = await safeFetchJson(`/api/records/${recordId}`, { method: "DELETE" });
+            if (!ok) { alert(data.message || `Delete failed (${status})`); return; }
+            loadRecords();
         }
 
         async function resetStudentDevice(rollNo) {
             if (!confirm(`Reset device lock for ${rollNo}?`)) return;
-            const res = await fetch(`/api/students/${encodeURIComponent(rollNo)}`, { method: "DELETE" });
-            const data = await res.json();
-            alert(data.message || "Done.");
+            const { ok, status, data } = await safeFetchJson(`/api/students/${encodeURIComponent(rollNo)}`, { method: "DELETE" });
+            alert(data.message || (ok ? "Done." : `Failed (${status})`));
             loadStudents();
         }
 
         async function deactivateStudent(rollNo) {
             if (!confirm(`Deactivate ${rollNo}? Their device lock will be cleared and enrollments removed, while past attendance logs are preserved.`)) return;
-            const res = await fetch(`/api/students/${encodeURIComponent(rollNo)}/deactivate`, { method: "POST" });
-            const data = await res.json();
-            alert(data.message || "Deactivated.");
+            const { ok, status, data } = await safeFetchJson(`/api/students/${encodeURIComponent(rollNo)}/deactivate`, { method: "POST" });
+            alert(data.message || (ok ? "Deactivated." : `Failed (${status})`));
             loadStudents();
         }
 
         async function reactivateStudent(rollNo) {
             if (!confirm(`Reactivate ${rollNo}?`)) return;
-            const res = await fetch(`/api/students/${encodeURIComponent(rollNo)}/reactivate`, { method: "POST" });
-            const data = await res.json();
-            alert(data.message || "Reactivated.");
+            const { ok, status, data } = await safeFetchJson(`/api/students/${encodeURIComponent(rollNo)}/reactivate`, { method: "POST" });
+            alert(data.message || (ok ? "Reactivated." : `Failed (${status})`));
             loadStudents();
         }
 
         async function reviewRequest(reqId, action) {
-            const res = await fetch(`/api/device_change_requests/${reqId}/${action}`, { method: "POST" });
-            const data = await res.json();
-            alert(data.message || "Updated.");
+            const { ok, status, data } = await safeFetchJson(`/api/device_change_requests/${reqId}/${action}`, { method: "POST" });
+            alert(data.message || (ok ? "Updated." : `Failed (${status})`));
             loadRequests();
             loadStudents();
         }
@@ -397,9 +418,12 @@
             if (date !== "ALL") params.set("date", date);
             if (usn) params.set("usn", usn);
 
-            const res = await fetch(`/api/records?${params.toString()}`);
-            if (res.status === 401 || res.status === 403) { location.href = "/login?next=/admin"; return; }
-            const data = await res.json();
+            const { ok, status, data } = await safeFetchJson(`/api/records?${params.toString()}`);
+            const tbody = document.getElementById("table-body");
+            if (!ok) {
+                tbody.innerHTML = `<tr><td colspan="6" class="error-row">${escapeHtml(data.message || `Failed to load records (HTTP ${status})`)}</td></tr>`;
+                return;
+            }
 
             syncDateOptions(data.dates || []);
             updateExportLinks();
@@ -408,19 +432,18 @@
                 document.getElementById("registered-count").innerText = data.total_students;
             }
 
-            const tbody = document.getElementById("table-body");
             if (!data.records || !data.records.length) {
                 tbody.innerHTML = `<tr><td colspan="6" class="empty-row">No attendance records match the current filter.</td></tr>`;
                 return;
             }
             tbody.innerHTML = data.records.map(r => `
                 <tr>
-                    <td><strong>${r.roll_no}</strong></td>
-                    <td>${r.name}</td>
-                    <td>${formatSubjectDisplay(r)}</td>
-                    <td>${r.date}</td>
-                    <td>${r.time}</td>
-                    <td><button type="button" class="btn-delete" onclick="deleteRecord(${r.id})">Delete</button></td>
+                    <td><strong>${escapeHtml(r.roll_no)}</strong></td>
+                    <td>${escapeHtml(r.name)}</td>
+                    <td>${escapeHtml(formatSubjectDisplay(r))}</td>
+                    <td>${escapeHtml(r.date)}</td>
+                    <td>${escapeHtml(r.time)}</td>
+                    <td><button type="button" class="btn-delete" onclick="deleteRecord(${Number(r.id)})">Delete</button></td>
                 </tr>
             `).join("");
         }
@@ -428,27 +451,35 @@
         async function loadStudents() {
             const usn = getSelectedUsn();
             const url = usn ? `/api/students?usn=${encodeURIComponent(usn)}` : "/api/students";
-            const res = await fetch(url);
-            if (!res.ok) return;
-            const data = await res.json();
+            const { ok, status, data } = await safeFetchJson(url);
             const tbody = document.getElementById("students-body");
-            tbody.innerHTML = data.students.length
-                ? data.students.map(s => {
+            if (!ok) {
+                tbody.innerHTML = `<tr><td colspan="5" class="error-row">${escapeHtml(data.message || `Failed to load students (HTTP ${status})`)}</td></tr>`;
+                return;
+            }
+            const list = Array.isArray(data.students) ? data.students : [];
+            if (!usn) {
+                document.getElementById("registered-count").innerText = data.count ?? list.length;
+            }
+            tbody.innerHTML = list.length
+                ? list.map(s => {
                     const isActive = (s.is_active ?? 1) === 1;
                     const statusHtml = isActive
                         ? `<span class="badge-active">Active</span>`
-                        : `<span class="badge-inactive" title="${s.deactivated_at || ""}">Inactive</span>`;
+                        : `<span class="badge-inactive" title="${escapeHtml(s.deactivated_at || "")}">Inactive</span>`;
+                    const safeRoll = escapeHtml(s.roll_no);
+                    const jsRoll = JSON.stringify(String(s.roll_no || ""));
                     const toggleBtn = isActive
-                        ? `<button type="button" class="btn-deactivate" onclick="deactivateStudent('${s.roll_no}')">Deactivate</button>`
-                        : `<button type="button" class="btn-reactivate" onclick="reactivateStudent('${s.roll_no}')">Reactivate</button>`;
+                        ? `<button type="button" class="btn-deactivate" onclick='deactivateStudent(${jsRoll})'>Deactivate</button>`
+                        : `<button type="button" class="btn-reactivate" onclick='reactivateStudent(${jsRoll})'>Reactivate</button>`;
                     return `
                         <tr>
-                            <td><strong>${s.roll_no}</strong></td>
-                            <td>${s.name}</td>
-                            <td>${s.registered_at || "-"}</td>
+                            <td><strong>${safeRoll}</strong></td>
+                            <td>${escapeHtml(s.name)}</td>
+                            <td>${escapeHtml(s.registered_at || "-")}</td>
                             <td>${statusHtml}</td>
                             <td>
-                                <button type="button" class="btn-reset" onclick="resetStudentDevice('${s.roll_no}')">Reset Device</button>
+                                <button type="button" class="btn-reset" onclick='resetStudentDevice(${jsRoll})'>Reset Device</button>
                                 ${toggleBtn}
                             </td>
                         </tr>
@@ -458,23 +489,28 @@
         }
 
         async function loadRequests() {
-            const res = await fetch("/api/device_change_requests?status=all");
-            if (!res.ok) return;
-            const data = await res.json();
+            const { ok, status, data } = await safeFetchJson("/api/device_change_requests?status=all");
             const tbody = document.getElementById("requests-body");
-            tbody.innerHTML = data.requests.length
-                ? data.requests.map(r => `
+            if (!ok) {
+                tbody.innerHTML = `<tr><td colspan="6" class="error-row">${escapeHtml(data.message || `Failed to load requests (HTTP ${status})`)}</td></tr>`;
+                return;
+            }
+            const list = Array.isArray(data.requests) ? data.requests : [];
+            const pendingCount = list.filter(r => r.status === "pending").length;
+            document.getElementById("pending-requests-count").innerText = pendingCount;
+            tbody.innerHTML = list.length
+                ? list.map(r => `
                     <tr>
-                        <td>${r.id}</td>
-                        <td><strong>${r.roll_no}</strong></td>
-                        <td>${r.reason}</td>
-                        <td>${r.status}</td>
-                        <td>${r.requested_at}</td>
+                        <td>${Number(r.id)}</td>
+                        <td><strong>${escapeHtml(r.roll_no)}</strong></td>
+                        <td>${escapeHtml(r.reason)}</td>
+                        <td>${escapeHtml(r.status)}</td>
+                        <td>${escapeHtml(r.requested_at)}</td>
                         <td>
                             ${r.status === "pending"
-                                ? `<button type="button" class="btn-approve" onclick="reviewRequest(${r.id}, 'approve')">Approve</button>
-                                   <button type="button" class="btn-delete" onclick="reviewRequest(${r.id}, 'reject')">Reject</button>`
-                                : (r.reviewed_by || "-")}
+                                ? `<button type="button" class="btn-approve" onclick="reviewRequest(${Number(r.id)}, 'approve')">Approve</button>
+                                   <button type="button" class="btn-delete" onclick="reviewRequest(${Number(r.id)}, 'reject')">Reject</button>`
+                                : escapeHtml(r.reviewed_by || "-")}
                         </td>
                     </tr>
                 `).join("")
@@ -482,20 +518,23 @@
         }
 
         async function loadSecurityEvents() {
-            const res = await fetch("/api/security_events?limit=100");
-            if (!res.ok) return;
-            const data = await res.json();
+            const { ok, status, data } = await safeFetchJson("/api/security_events?limit=100");
             const tbody = document.getElementById("security-body");
-            tbody.innerHTML = data.events.length
-                ? data.events.map(e => `
+            if (!ok) {
+                tbody.innerHTML = `<tr><td colspan="7" class="error-row">${escapeHtml(data.message || `Failed to load events (HTTP ${status})`)}</td></tr>`;
+                return;
+            }
+            const list = Array.isArray(data.events) ? data.events : [];
+            tbody.innerHTML = list.length
+                ? list.map(e => `
                     <tr>
-                        <td>${e.created_at}</td>
-                        <td class="${e.severity === 'high' ? 'sev-high' : 'sev-warn'}">${e.severity.toUpperCase()}</td>
-                        <td>${e.event_type}</td>
-                        <td>${e.roll_no || "-"}</td>
-                        <td>${e.subject_code || "-"}</td>
-                        <td>${e.ip_address || "-"}</td>
-                        <td>${e.detail || "-"}</td>
+                        <td>${escapeHtml(e.created_at)}</td>
+                        <td class="${e.severity === 'high' ? 'sev-high' : 'sev-warn'}">${escapeHtml((e.severity || "").toUpperCase())}</td>
+                        <td>${escapeHtml(e.event_type)}</td>
+                        <td>${escapeHtml(e.roll_no || "-")}</td>
+                        <td>${escapeHtml(e.subject_code || "-")}</td>
+                        <td>${escapeHtml(e.ip_address || "-")}</td>
+                        <td>${escapeHtml(e.detail || "-")}</td>
                     </tr>
                 `).join("")
                 : `<tr><td colspan="7" class="empty-row">No security events logged.</td></tr>`;
@@ -503,19 +542,22 @@
 
         async function loadShortage() {
             const sub = encodeURIComponent(getSelectedSubject());
-            const res = await fetch(`/api/analytics/shortage?threshold=75&subject=${sub}`);
-            if (!res.ok) return;
-            const data = await res.json();
+            const { ok, status, data } = await safeFetchJson(`/api/analytics/shortage?threshold=75&subject=${sub}`);
             const tbody = document.getElementById("shortage-body");
-            tbody.innerHTML = data.students.length
-                ? data.students.map(s => `
+            if (!ok) {
+                tbody.innerHTML = `<tr><td colspan="6" class="error-row">${escapeHtml(data.message || `Failed to load shortage (HTTP ${status})`)}</td></tr>`;
+                return;
+            }
+            const list = Array.isArray(data.students) ? data.students : [];
+            tbody.innerHTML = list.length
+                ? list.map(s => `
                     <tr>
-                        <td><strong>${s.roll_no}</strong></td>
-                        <td>${s.name || "-"}</td>
-                        <td>${subjectLabels[s.subject_code] || s.subject_code}</td>
-                        <td>${s.attended}</td>
-                        <td>${s.total_classes}</td>
-                        <td class="sev-high">${s.percentage}%</td>
+                        <td><strong>${escapeHtml(s.roll_no)}</strong></td>
+                        <td>${escapeHtml(s.name || "-")}</td>
+                        <td>${escapeHtml(subjectLabels[s.subject_code] || s.subject_code)}</td>
+                        <td>${escapeHtml(s.attended)}</td>
+                        <td>${escapeHtml(s.total_classes)}</td>
+                        <td class="sev-high">${escapeHtml(s.percentage)}%</td>
                     </tr>
                 `).join("")
                 : `<tr><td colspan="6" class="empty-row">No enrolled students below 75% (or enrollments table is empty).</td></tr>`;
@@ -523,6 +565,8 @@
 
         updateExportLinks();
         loadRecords();
+        loadStudents();
+        loadRequests();
         setInterval(() => { if (activeTab === "records") loadRecords(); }, 3000);
     </script>
 </body>
