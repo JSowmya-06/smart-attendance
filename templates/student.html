@@ -139,21 +139,42 @@
     }
 
     async function registerDevice() {
-        const roll_no = document.getElementById("roll-no").value.trim().toUpperCase();
-        const name = document.getElementById("student-name").value.trim();
-        const res = await fetch("/api/register_device", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                roll_no,
-                name,
-                credential_id: getCredentialId(),
-                device_id: getDeviceId()
-            })
-        });
-        const data = await res.json();
-        setStatus(data.message || "Done.");
+    const roll_no = document.getElementById("roll-no").value.trim().toUpperCase();
+    const name = document.getElementById("student-name").value.trim();
+    const credential_id = (typeof getCredentialId === "function" ? getCredentialId() : "").trim();
+    const device_id = (typeof getDeviceId === "function" ? getDeviceId() : credential_id).trim();
+
+    if (!credential_id) {
+        setStatus("Device credential missing. Reload over HTTPS and try again.");
+        return;
     }
+
+    const res = await fetch("/register_device", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            roll_no,
+            name,
+            credential_id,
+            device_id
+        })
+    });
+
+    const rawText = await res.text();
+    let data = {};
+    try {
+        data = JSON.parse(rawText);
+    } catch (_) {
+        data = {};
+    }
+
+    if (!res.ok) {
+        setStatus(data.message || `Registration failed (HTTP ${res.status}).`);
+        return;
+    }
+
+    setStatus(data.message || "Device registered.");
+}
 
     async function markAttendance() {
         const roll_no = document.getElementById("roll-no").value.trim().toUpperCase();
