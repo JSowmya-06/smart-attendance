@@ -993,12 +993,23 @@ def get_faculty_roster():
         (subject_code, date_filter),
     )
     present_rows = cursor.fetchall()
+
+    cursor.execute(
+        """
+        SELECT roll_no, name
+        FROM students
+        WHERE is_active = 1
+        ORDER BY roll_no ASC
+        """,
+    )
+    registered_rows = cursor.fetchall()
     conn.close()
 
     present_map = {
         r["roll_no"]: {"roll_no": r["roll_no"], "name": r["name"], "marked_at": r["marked_at"]}
         for r in present_rows
     }
+
     if enrolled_rows:
         present = [
             {"roll_no": r["roll_no"], "name": r["name"], "marked_at": r["marked_at"]}
@@ -1013,8 +1024,12 @@ def get_faculty_roster():
         enrolled_count = len(enrolled_rows)
     else:
         present = list(present_map.values())
-        absent = []
-        enrolled_count = 0
+        absent = [
+            {"roll_no": r["roll_no"], "name": r["name"]}
+            for r in registered_rows
+            if r["roll_no"] not in present_map
+        ]
+        enrolled_count = len(registered_rows)
 
     return jsonify({
         "subject_code": subject_code,
@@ -1026,6 +1041,7 @@ def get_faculty_roster():
         "present": present,
         "absent": absent,
     })
+
 
 
 @app.route("/api/faculty/students", methods=["GET"])
