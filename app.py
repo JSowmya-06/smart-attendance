@@ -584,7 +584,7 @@ def register_device():
             }), 409
 
         if student_row:
-        if student_row["is_active"] == 0:
+         if student_row["is_active"] == 0:
             # Allow deactivated student to reactivate by re-registering with biometrics
             cursor.execute(
                 """
