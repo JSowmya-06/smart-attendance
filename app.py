@@ -166,7 +166,7 @@ def seed_default_users(cursor):
 
     now_str = now_ist_str()
     admin_user = os.environ.get("ADMIN_USERNAME", "admin").strip().lower()
-    admin_pass = os.environ.get("ADMIN_PASSWORD", "admin@2CS")
+    admin_pass = os.environ.get("ADMIN_PASSWORD", "admin@CS")
 
     users_to_seed = [
         (admin_user, generate_password_hash(admin_pass), "admin", None, now_str),
