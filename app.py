@@ -583,10 +583,39 @@ def register_device():
                 "message": "This phone is already registered to another student.",
             }), 409
 
-    if student_row:
+        if student_row:
         if student_row["is_active"] == 0:
+            # Allow deactivated student to reactivate by re-registering with biometrics
+            cursor.execute(
+                """
+                UPDATE students
+                SET name = ?,
+                    credential_id = ?,
+                    device_id = ?,
+                    registered_at = ?,
+                    is_active = 1,
+                    deactivated_at = NULL,
+                    deactivated_by = NULL
+                WHERE roll_no = ?
+                """,
+                (name, credential_id, device_id or None, now_str, roll_no),
+            )
+            conn.commit()
             conn.close()
-            return jsonify({"status": "error", "message": "Student record is inactive/deactivated."}), 403
+            snapshot_db_if_needed()
+            log_security_event(
+                "student_reactivated_self",
+                roll_no=roll_no,
+                severity="info",
+                detail="Deactivated student re-registered with biometrics",
+            )
+            return jsonify({
+                "status": "success",
+                "message": "Account reactivated and biometric device registered.",
+                "roll_no": roll_no,
+                "device_bound": True,
+            }), 200
+
         if student_row["credential_id"] and student_row["credential_id"] != credential_id:
             conn.close()
             log_security_event(
@@ -599,6 +628,7 @@ def register_device():
                 "status": "error",
                 "message": "This USN is already registered to another device. Submit a device change request.",
             }), 409
+
         cursor.execute(
             """
             UPDATE students
@@ -607,6 +637,7 @@ def register_device():
             """,
             (name, device_id or None, now_str, roll_no),
         )
+
     else:
         try:
             cursor.execute(
